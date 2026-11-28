@@ -15,8 +15,12 @@ String find_dkp_tool(const String &p_tool_name) {
 	String exe = is_win ? ".exe" : "";
 	String tool = p_tool_name + exe;
 
+	String platform_dir = "linux";
+	if (!is_win && os->has_feature("arm64")) {
+		platform_dir = "linux-arm64";
+	}
 	String bundled = ProjectSettings::get_singleton()->globalize_path(
-	    String(BIN_DIR).path_join(is_win ? "windows" : "linux").path_join(tool));
+	    String(BIN_DIR).path_join(platform_dir).path_join(tool));
 	if (FileAccess::file_exists(bundled)) {
 		return bundled;
 	}
