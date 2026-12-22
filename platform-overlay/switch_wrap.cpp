@@ -20,10 +20,12 @@ namespace nx {
 
 uint64_t millis() {
 #ifdef __SWITCH__
-	return armTicksToNs(armGetSystemTick()) / 1000000ULL;
+	static const uint64_t start_ms = armTicksToNs(armGetSystemTick()) / 1000000ULL;
+	return (armTicksToNs(armGetSystemTick()) / 1000000ULL) - start_ms;
 #else
 	using namespace std::chrono;
-	return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+	static const uint64_t start_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+	return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count() - start_ms;
 #endif
 }
 
@@ -35,36 +37,6 @@ static bool _has_arg(char *const *p_args, int p_count, const char *p_target) {
 	}
 
 	return false;
-}
-
-FILE *s_log_file = nullptr;
-
-static int _log_write_cb(void *, const char *p_buf, size_t p_len) {
-#ifdef __SWITCH__
-	static bool line_start = true;
-	static uint64_t t0 = nx::millis();
-
-	if (s_log_file && p_len > 0) {
-		for (size_t i = 0; i < p_len; i++) {
-			if (line_start) {
-				uint64_t ms = nx::millis() - t0;
-				fprintf(s_log_file, "[%4llu.%03llu] ", (unsigned long long)(ms / 1000), (unsigned long long)(ms % 1000));
-				line_start = false;
-			}
-			fputc(p_buf[i], s_log_file);
-			if (p_buf[i] == '\n') {
-				line_start = true;
-			}
-		}
-		fflush(s_log_file);
-	}
-
-	return (int)p_len;
-#else
-	(void)p_buf;
-	(void)p_len;
-	return 0;
-#endif
 }
 
 static void _make_dir(const char *p_path) {
@@ -115,31 +87,6 @@ void get_app_dir_from_argv(const char *p_argv0, char *r_dir, size_t p_len) {
 			*last_slash = '\0';
 		}
 	}
-}
-
-void init_file_logging_from_argv(const char *p_argv0) {
-#ifdef __SWITCH__
-	char app_dir[512];
-	get_app_dir_from_argv(p_argv0, app_dir, sizeof(app_dir));
-
-	ensure_dir("sdmc:/switch");
-	ensure_dir(app_dir);
-
-	char log_path[544];
-	snprintf(log_path, sizeof(log_path), "%s/logs.txt", app_dir);
-	s_log_file = fopen(log_path, "w");
-	if (s_log_file) {
-		FILE *stream = funopen(nullptr, nullptr, _log_write_cb, nullptr, nullptr);
-		if (stream) {
-			stdout = stream;
-			stderr = stream;
-			setvbuf(stdout, nullptr, _IONBF, 0);
-			setvbuf(stderr, nullptr, _IONBF, 0);
-		}
-	}
-#else
-	(void)p_argv0;
-#endif
 }
 
 static void _parse_args_file(const char *p_file_path, char ***r_list, int *r_count) {
@@ -225,9 +172,13 @@ int build_setup_args(int argc, char *argv[], char ***r_out_argv) {
 	int file_argc = load_args_from_file(arg0, &file_argv);
 
 	bool has_custom_pack = _has_arg(cli_argv, cli_argc, "--main-pack") || _has_arg(file_argv, file_argc, "--main-pack");
-	bool use_fused_pck = (!has_custom_pack && !_has_external_pck(arg0) && access("romfs:/game.pck", F_OK) == 0);
+	bool has_custom_path = _has_arg(cli_argv, cli_argc, "--path") || _has_arg(file_argv, file_argc, "--path");
+	bool external_pck = _has_external_pck(arg0);
 
-	int total = cli_argc + file_argc + (use_fused_pck ? 2 : 0);
+	bool use_embedded_romfs = (!has_custom_pack && !has_custom_path && !external_pck &&
+	    (access("romfs:/project.binary", F_OK) == 0 || access("romfs:/project.godot", F_OK) == 0));
+
+	int total = cli_argc + file_argc + (use_embedded_romfs ? 2 : 0);
 	if (total == 0) {
 		*r_out_argv = nullptr;
 		return 0;
@@ -242,9 +193,12 @@ int build_setup_args(int argc, char *argv[], char ***r_out_argv) {
 	for (int i = 0; i < file_argc; i++) {
 		out[idx++] = file_argv[i];
 	}
-	if (use_fused_pck) {
-		out[idx++] = strdup("--main-pack");
-		out[idx++] = strdup("romfs:/game.pck");
+	if (use_embedded_romfs) {
+#ifdef __SWITCH__
+		chdir("romfs:/");
+#endif
+		out[idx++] = strdup("--path");
+		out[idx++] = strdup(".");
 	}
 
 	free(file_argv);
@@ -406,6 +360,14 @@ void shutdown_inline_keyboard() {
 #endif
 }
 
+bool is_inline_keyboard_visible() {
+#ifdef __SWITCH__
+	return s_kbd_inline_visible || s_kbd_inline_pending_appear;
+#else
+	return false;
+#endif
+}
+
 static void _do_inline_appear(const SwkbdAppearArg &p_arg) {
 #ifdef __SWITCH__
 	swkbdInlineAppear(&s_kbd_inline, &p_arg);
@@ -483,6 +445,106 @@ void update_inline_keyboard() {
 		s_kbd_inline_pending_appear = false;
 		_do_inline_appear(s_kbd_pending_arg);
 	}
+#endif
+}
+
+#ifdef __SWITCH__
+static AccountUid s_active_uid = { 0 };
+static bool s_initial_user_checked = false;
+
+static void _check_preselected_user_once() {
+	if (s_initial_user_checked) {
+		return;
+	}
+	s_initial_user_checked = true;
+
+	if (R_SUCCEEDED(accountInitialize(AccountServiceType_Application))) {
+		AccountUid uid = { 0 };
+		if (R_SUCCEEDED(accountGetPreselectedUser(&uid)) && accountUidIsValid(&uid)) {
+			s_active_uid = uid;
+		}
+		accountExit();
+	}
+}
+#endif
+
+bool show_select_user(bool p_show_skip_button) {
+#ifdef __SWITCH__
+	_check_preselected_user_once();
+
+	if (R_FAILED(accountInitialize(AccountServiceType_Application))) {
+		TRACE("accountInitialize failed");
+		return false;
+	}
+
+	PselUserSelectionSettings settings;
+	memset(&settings, 0, sizeof(settings));
+	settings.is_skip_enabled = p_show_skip_button;
+
+	AccountUid chosen_uid = { 0 };
+	Result rc = pselShowUserSelector(&chosen_uid, &settings);
+	accountExit();
+
+	if (R_FAILED(rc)) {
+		TRACE("pselShowUserSelector failed: 0x%x", rc);
+		return false;
+	}
+
+	if (accountUidIsValid(&chosen_uid)) {
+		s_active_uid = chosen_uid;
+		return true;
+	}
+#else
+	(void)p_show_skip_button;
+#endif
+	return false;
+}
+
+bool get_active_user_uid(char *r_buf, size_t p_len) {
+	if (!r_buf || p_len < 33) {
+		return false;
+	}
+#ifdef __SWITCH__
+	_check_preselected_user_once();
+	if (accountUidIsValid(&s_active_uid)) {
+		snprintf(r_buf, p_len, "%016llx%016llx",
+		    (unsigned long long)s_active_uid.uid[0],
+		    (unsigned long long)s_active_uid.uid[1]);
+		return true;
+	}
+#endif
+	return false;
+}
+
+bool get_active_user_nickname(char *r_buf, size_t p_len) {
+	if (!r_buf || p_len == 0) {
+		return false;
+	}
+#ifdef __SWITCH__
+	_check_preselected_user_once();
+	if (!accountUidIsValid(&s_active_uid)) {
+		return false;
+	}
+
+	bool ok = false;
+	if (R_SUCCEEDED(accountInitialize(AccountServiceType_Application))) {
+		AccountProfile profile;
+		AccountProfileBase base;
+		memset(&base, 0, sizeof(base));
+
+		if (R_SUCCEEDED(accountGetProfile(&profile, s_active_uid))) {
+			if (R_SUCCEEDED(accountProfileGet(&profile, nullptr, &base))) {
+				snprintf(r_buf, p_len, "%s", base.nickname);
+				ok = true;
+			}
+			accountProfileClose(&profile);
+		}
+		accountExit();
+	}
+
+	return ok;
+#else
+	return false;
 #endif
 }
 

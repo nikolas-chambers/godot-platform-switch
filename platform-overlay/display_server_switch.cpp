@@ -43,6 +43,7 @@ void DisplayServerSwitch::_check_operation_mode() {
 
 		// 0: Handheld (720p), 1: Console / Docked (1080p)
 		Size2i new_size = (op_mode == 1) ? Size2i(1920, 1080) : Size2i(1280, 720);
+		TRACE("Operation mode changed: %s (%dx%d)", op_mode == 1 ? "Docked" : "Handheld", new_size.x, new_size.y);
 		window_set_size(new_size, DisplayServerEnums::MAIN_WINDOW_ID);
 	}
 }
@@ -104,39 +105,48 @@ static Ref<InputEventKey> _make_key_event(Key p_keycode, char32_t p_unicode, boo
 }
 
 void DisplayServerSwitch::process_events() {
-	HidTouchScreenState state = {};
-	if (hidGetTouchScreenStates(&state, 1)) {
-		const float scale_x = (float)main_window.size.x / 1280.0f;
-		const float scale_y = (float)main_window.size.y / 720.0f;
-		bool current_active[nx::MAX_TOUCH_POINTS] = {};
-
-		for (s32 i = 0; i < state.count; i++) {
-			const HidTouchState &t = state.touches[i];
-			if (t.finger_id >= nx::MAX_TOUCH_POINTS) {
-				continue;
-			}
-
-			current_active[t.finger_id] = true;
-			Vector2 pos(t.x * scale_x, t.y * scale_y);
-			if (t.finger_id == 0) {
-				last_mouse_position = Point2i(pos.x, pos.y);
-			}
-
-			if (!touch_points[t.finger_id].active) {
-				touch_points[t.finger_id].active = true;
-				touch_points[t.finger_id].pos = pos;
-				Input::get_singleton()->parse_input_event(_make_touch_event(t.finger_id, pos, true));
-			} else if (touch_points[t.finger_id].pos != pos) {
-				Vector2 rel = pos - touch_points[t.finger_id].pos;
-				touch_points[t.finger_id].pos = pos;
-				Input::get_singleton()->parse_input_event(_make_drag_event(t.finger_id, pos, rel));
-			}
-		}
-
+	if (nx::is_inline_keyboard_visible()) {
 		for (u32 id = 0; id < nx::MAX_TOUCH_POINTS; id++) {
-			if (touch_points[id].active && !current_active[id]) {
+			if (touch_points[id].active) {
 				touch_points[id].active = false;
 				Input::get_singleton()->parse_input_event(_make_touch_event(id, touch_points[id].pos, false));
+			}
+		}
+	} else {
+		HidTouchScreenState state = {};
+		if (hidGetTouchScreenStates(&state, 1)) {
+			const float scale_x = (float)main_window.size.x / 1280.0f;
+			const float scale_y = (float)main_window.size.y / 720.0f;
+			bool current_active[nx::MAX_TOUCH_POINTS] = {};
+
+			for (s32 i = 0; i < state.count; i++) {
+				const HidTouchState &t = state.touches[i];
+				if (t.finger_id >= nx::MAX_TOUCH_POINTS) {
+					continue;
+				}
+
+				current_active[t.finger_id] = true;
+				Vector2 pos(t.x * scale_x, t.y * scale_y);
+				if (t.finger_id == 0) {
+					last_mouse_position = Point2i(pos.x, pos.y);
+				}
+
+				if (!touch_points[t.finger_id].active) {
+					touch_points[t.finger_id].active = true;
+					touch_points[t.finger_id].pos = pos;
+					Input::get_singleton()->parse_input_event(_make_touch_event(t.finger_id, pos, true));
+				} else if (touch_points[t.finger_id].pos != pos) {
+					Vector2 rel = pos - touch_points[t.finger_id].pos;
+					touch_points[t.finger_id].pos = pos;
+					Input::get_singleton()->parse_input_event(_make_drag_event(t.finger_id, pos, rel));
+				}
+			}
+
+			for (u32 id = 0; id < nx::MAX_TOUCH_POINTS; id++) {
+				if (touch_points[id].active && !current_active[id]) {
+					touch_points[id].active = false;
+					Input::get_singleton()->parse_input_event(_make_touch_event(id, touch_points[id].pos, false));
+				}
 			}
 		}
 	}
@@ -208,12 +218,30 @@ void DisplayServerSwitch::_process_inline_keyboard() {
 		input->parse_input_event(_make_key_event(Key::NONE, c, false, true));
 		input->parse_input_event(_make_key_event(Key::NONE, c, false, false));
 	}
+
+	bool do_submit = false;
+	{
+		MutexLock lock(inline_kbd_mutex);
+		if (inline_pending_submit) {
+			do_submit = true;
+			inline_pending_submit = false;
+		}
+	}
+	if (do_submit) {
+		input->parse_input_event(_make_key_event(Key::ENTER, 0, false, true));
+		input->parse_input_event(_make_key_event(Key::ENTER, 0, false, false));
+	}
 }
 
 void DisplayServerSwitch::virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, DisplayServerEnums::VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) {
 	(void)p_screen_rect;
 	(void)p_cursor_start;
 	(void)p_cursor_end;
+
+	if (!nx::init_inline_keyboard(_on_inline_keyboard_event)) {
+		TRACE("Failed to initialize inline keyboard.");
+		return;
+	}
 
 	{
 		MutexLock lock(inline_kbd_mutex);
@@ -246,6 +274,15 @@ void DisplayServerSwitch::virtual_keyboard_show(const String &p_existing_text, c
 
 void DisplayServerSwitch::virtual_keyboard_hide() {
 	nx::hide_inline_keyboard();
+	nx::shutdown_inline_keyboard();
+}
+
+int DisplayServerSwitch::virtual_keyboard_get_height() const {
+	if (nx::is_inline_keyboard_visible()) {
+		// ~55% screen y
+		return (int)(main_window.size.y * 0.55f);
+	}
+	return 0;
 }
 
 DisplayServer *DisplayServerSwitch::create_func(
@@ -266,7 +303,13 @@ DisplayServer *DisplayServerSwitch::create_func(
 	(void)p_screen;
 	(void)p_context;
 	(void)p_parent_window;
-	return memnew(DisplayServerSwitch(p_rendering_driver, p_vsync_mode, r_error));
+	DisplayServer *ds = memnew(DisplayServerSwitch(p_rendering_driver, p_vsync_mode, r_error));
+	if (r_error != OK) {
+		memdelete(ds);
+		return nullptr;
+	}
+
+	return ds;
 }
 
 Vector<String> DisplayServerSwitch::get_rendering_drivers_func() {
@@ -298,6 +341,12 @@ void DisplayServerSwitch::window_set_vsync_mode(DisplayServerEnums::VSyncMode p_
 	}
 
 	vsync_mode = p_vsync_mode;
+
+#ifdef RD_ENABLED
+	if (rendering_context) {
+		rendering_context->window_set_vsync_mode(p_window, p_vsync_mode);
+	}
+#endif
 
 #ifdef GLES3_ENABLED
 	if (gl_manager) {
@@ -392,6 +441,10 @@ void DisplayServerSwitch::window_set_size(const Size2i p_size, DisplayServerEnum
 		return;
 	}
 
+#if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+	uint64_t t_resize = nx::millis();
+#endif
+
 	main_window.size = p_size;
 
 #ifdef RD_ENABLED
@@ -409,6 +462,7 @@ void DisplayServerSwitch::window_set_size(const Size2i p_size, DisplayServerEnum
 		rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd);
 #endif
 		rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
+		window_set_vsync_mode(vsync_mode, DisplayServerEnums::MAIN_WINDOW_ID);
 	}
 #endif
 
@@ -421,9 +475,16 @@ void DisplayServerSwitch::window_set_size(const Size2i p_size, DisplayServerEnum
 	if (main_window.rect_changed_callback.is_valid()) {
 		main_window.rect_changed_callback.call(Rect2i(Point2i(0, 0), p_size));
 	}
+
+	TRACE("Window resized to %dx%d (+%llu ms)", p_size.x, p_size.y, (unsigned long long)(nx::millis() - t_resize));
 }
 
 DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, DisplayServerEnums::VSyncMode p_vsync_mode, Error &r_error) {
+#if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+	uint64_t t_init_start = nx::millis();
+	uint64_t t_step = t_init_start;
+#endif
+
 	rendering_driver = p_rendering_driver;
 	vsync_mode = p_vsync_mode;
 
@@ -466,6 +527,7 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 			} else
 #endif
 			{
+				TRACE("Unable to initialize Vulkan driver.");
 				r_error = ERR_CANT_CREATE;
 				if (p_rendering_driver == "vulkan") {
 					OS::get_singleton()->alert("Unable to initialize Vulkan driver");
@@ -478,20 +540,26 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 			wpd.window = main_window.nx_window;
 
 			if (rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
+				TRACE("Failed to create Vulkan window.");
 				memdelete(rendering_context);
 				rendering_context = nullptr;
 				r_error = ERR_CANT_CREATE;
 				return;
 			}
 #endif // VULKAN_ENABLED
+			TRACE("Vulkan context ready (+%llu ms)", (unsigned long long)(nx::millis() - t_step));
 		}
 	}
 #endif // RD_ENABLED
 
 #ifdef GLES3_ENABLED
 	if (rendering_driver == "opengl3") {
+#if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+		t_step = nx::millis();
+#endif
 		gl_manager = memnew(GLManager_Switch);
 		if (gl_manager->initialize() != OK) {
+			TRACE("Failed to initialize GLManager_Switch.");
 			memdelete(gl_manager);
 			gl_manager = nullptr;
 			r_error = ERR_UNAVAILABLE;
@@ -499,6 +567,7 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 		}
 
 		if (gl_manager->window_create(DisplayServerEnums::MAIN_WINDOW_ID, main_window.nx_window, main_window.size) != OK) {
+			TRACE("Failed to create OpenGL window.");
 			memdelete(gl_manager);
 			gl_manager = nullptr;
 			r_error = ERR_CANT_CREATE;
@@ -507,13 +576,18 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 
 		gl_manager->set_vsync_mode(vsync_mode, DisplayServerEnums::MAIN_WINDOW_ID);
 		RasterizerGLES3::make_current(false);
+		TRACE("OpenGL ES 3 rasterizer ready (+%llu ms)", (unsigned long long)(nx::millis() - t_step));
 	}
 #endif
 
 #ifdef RD_ENABLED
 	if (rendering_context) {
+#if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+		t_step = nx::millis();
+#endif
 		rendering_device = memnew(RenderingDevice);
 		if (rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+			TRACE("Failed to initialize RenderingDevice.");
 			memdelete(rendering_device);
 			rendering_device = nullptr;
 			rendering_context->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
@@ -524,6 +598,7 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 		}
 		rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
 		RendererCompositorRD::make_current();
+		TRACE("RenderingDevice & shaders ready (+%llu ms)", (unsigned long long)(nx::millis() - t_step));
 	}
 #endif // RD_ENABLED
 
@@ -534,7 +609,12 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 
 	Input::get_singleton()->set_event_dispatch_function(_dispatch_input_events);
 
-	nx::init_inline_keyboard(_on_inline_keyboard_event);
+	TRACE("DisplayServerSwitch initialized (driver=%s, mode=%s, size=%dx%d, total +%llu ms)",
+	    rendering_driver.utf8().get_data(),
+	    docked ? "Docked" : "Handheld",
+	    main_window.size.x,
+	    main_window.size.y,
+	    (unsigned long long)(nx::millis() - t_init_start));
 
 	r_error = OK;
 }

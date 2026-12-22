@@ -100,6 +100,7 @@ def configure(env: "SConsEnvironment"):
   env.Prepend(LIBPATH=[f"{dkp}/portlibs/switch/lib", f"{dkp}/libnx/lib"])
   env.Prepend(CCFLAGS=["-include", "{}/shim/posix_stubs.h".format(platform_path)])
   env.Prepend(LINKFLAGS=arch + [f"-specs={dkp}/libnx/switch.specs", "-Wl,--gc-sections"])
+  env.Prepend(LINKFLAGS=["-Wl,--wrap=__syscall_thread_create"])
   
   env.Append(CPPDEFINES=[
     "UNIX_ENABLED",
@@ -131,6 +132,7 @@ def configure(env: "SConsEnvironment"):
     env.Append(CPPDEFINES=[
       "DEBUG_ENABLED",
       "DEBUG_MEMORY_ENABLED",
+      "ENABLE_NXLINK",
     ])
 
   if env["use_lto"]:

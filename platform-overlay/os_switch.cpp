@@ -6,16 +6,37 @@
 #include "main/main.h"
 #include "display_server_switch.h"
 
+#include <cstdlib>
 #include <cstring>
 
 void OS_Switch::alert(const String &p_alert, const String &p_title) {
+	TRACE("Showing error alert: [%s] %s", p_title.utf8().get_data(), p_alert.utf8().get_data());
 	ErrorApplicationConfig config;
 	errorApplicationCreate(&config, p_title.utf8().ptr(), p_alert.utf8().ptr());
 	errorApplicationShow(&config);
 }
 
+void OS_Switch::_initialize_path() {
+	static String data_dir;
+	if (data_dir.is_empty()) {
+		data_dir = get_data_path();
+		nx::ensure_dir(data_dir.utf8().get_data());
+	}
+
+	// env
+	setenv("MESA_SHADER_CACHE_DIR", data_dir.utf8().get_data(), 1);
+}
+
 void OS_Switch::initialize() {
 	OS_Unix::initialize_core();
+
+	_initialize_path();
+
+	TRACE("Hardware: %s (%s) | HorizonOS: %s | Data Dir: %s",
+	    get_model_name().utf8().get_data(),
+	    get_processor_name().utf8().get_data(),
+	    get_version().utf8().get_data(),
+	    get_data_path().utf8().get_data());
 }
 
 void OS_Switch::initialize_joypads() {
@@ -28,7 +49,14 @@ void OS_Switch::initialize_joypads() {
 		ERR_PRINT("Couldn't initialize Switch joypad input driver.");
 		memdelete(joypad_switch);
 		joypad_switch = nullptr;
+	} else {
+		TRACE("JoypadSwitch initialized.");
 	}
+}
+
+bool OS_Switch::_check_internal_feature_support(const String &p_feature) {
+	return p_feature == "switch" || p_feature == "nintendo_switch" ||
+	    p_feature == "switch_joypad" || p_feature == "switch_joypad_motion" || p_feature == "switch_joypad_rumble";
 }
 
 String OS_Switch::get_identifier() const {
@@ -36,7 +64,7 @@ String OS_Switch::get_identifier() const {
 }
 
 String OS_Switch::get_name() const {
-	return "Nintendo Switch";
+	return "Switch";
 }
 
 String OS_Switch::get_distribution_name() const {
@@ -103,20 +131,15 @@ String OS_Switch::get_data_path() const {
 }
 
 String OS_Switch::get_config_path() const {
-	return get_app_data_dir().path_join("config");
+	return get_data_path();
 }
 
 String OS_Switch::get_cache_path() const {
-	return get_app_data_dir().path_join("cache");
+	return get_data_path();
 }
 
 String OS_Switch::get_user_data_dir() const {
-	static String user_dir;
-	if (user_dir.is_empty()) {
-		user_dir = get_data_path();
-		nx::ensure_dir(user_dir.utf8().get_data());
-	}
-	return user_dir;
+	return get_data_path();
 }
 
 Error OS_Switch::get_entropy(uint8_t *r_buffer, int p_bytes) {
@@ -146,12 +169,18 @@ void OS_Switch::delete_main_loop() {
 
 void OS_Switch::run() {
 	if (!main_loop) {
+		TRACE("MainLoop is null, aborting run().");
 		return;
 	}
 
-	main_loop->initialize();
-
 #if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+	uint64_t t_boot = nx::millis();
+#endif
+	main_loop->initialize();
+	
+#if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+	TRACE("MainLoop::initialize (+%llu ms)", (unsigned long long)(nx::millis() - t_boot));
+	t_boot = nx::millis();
 	bool first_frame = true;
 #endif
 	bool last_in_focus = true;
@@ -159,6 +188,7 @@ void OS_Switch::run() {
 		bool in_focus = (appletGetFocusState() == AppletFocusState_InFocus);
 		if (in_focus != last_in_focus) {
 			last_in_focus = in_focus;
+			TRACE("Applet focus changed: %s", in_focus ? "IN_FOCUS" : "OUT_OF_FOCUS");
 
 			audio_driver.set_pause(!in_focus);
 
@@ -188,11 +218,15 @@ void OS_Switch::run() {
 #if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
 		if (first_frame) {
 			first_frame = false;
-			TRACE("[BOOT] %llu ms: First frame rendered!", (unsigned long long)nx::millis());
+			uint64_t now = nx::millis();
+			TRACE("First frame rendered (+%llu ms, total %llu ms)",
+			    (unsigned long long)(now - t_boot),
+			    (unsigned long long)now);
 		}
 #endif
 	}
 
+	TRACE("Main loop exited, finalizing MainLoop.");
 	main_loop->finalize();
 }
 

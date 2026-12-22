@@ -1,4 +1,5 @@
 #include "audio_driver_switch.h"
+#include "switch_wrap.h"
 
 #include "core/os/os.h"
 #include "core/config/project_settings.h"
@@ -135,9 +136,9 @@ Error AudioDriverSwitch::_init_device() {
 
 	initialized = true;
 #ifdef AUDREN_ENABLED
-	TRACE("Init AudRen (libnx) audio driver OK");
+	TRACE("Init AudRen audio driver OK (rate=%dHz, channels=%d, buffer_frames=%d)", SAMPLE_RATE, channels, BUFFER_FRAMES);
 #else
-	TRACE("Init audioout driver OK");
+	TRACE("Init audout audio driver OK (rate=%dHz, channels=%d, buffer_frames=%d)", SAMPLE_RATE, channels, BUFFER_FRAMES);
 #endif
 	return OK;
 }
@@ -149,6 +150,9 @@ void AudioDriverSwitch::_thread_func_audren(void *p_udata) {
 	const int total_samples = BUFFER_FRAMES * ad->channels;
 
 	svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2B);
+
+	// prefer core 2 while allowing scheduling across all 3 application cores
+	svcSetThreadCoreMask(CUR_THREAD_HANDLE, 2, 0b111);
 
 	while (!ad->exit_thread) {
 		int free_buffer = -1;
@@ -200,6 +204,9 @@ void AudioDriverSwitch::_thread_func_audout(void *p_udata) {
 	const int total_samples = BUFFER_FRAMES * ad->channels;
 
 	svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2B);
+
+	// prefer core 2 while allowing scheduling across all 3 application cores
+	svcSetThreadCoreMask(CUR_THREAD_HANDLE, 2, 0b111);
 
 	for (int i = 0; i < BUFFER_COUNT; i++) {
 		memset(ad->buffers[i], 0, single_buf_bytes);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint> // Wajib di luar #ifdef __SWITCH__
+#include <cstdint>
 
 #ifdef __SWITCH__
 #define Mutex LibnxMutex
@@ -17,7 +17,25 @@
 #endif
 
 #if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+#include <cstdio>
+
+#if defined(__has_include) && __has_include("core/os/os.h") && __has_include("core/string/print_string.h")
+#include "core/os/os.h"
+#include "core/string/print_string.h"
+
+#define TRACE(fmt, ...)                                                                           \
+	do {                                                                                          \
+		char _trace_buf[512];                                                                     \
+		snprintf(_trace_buf, sizeof(_trace_buf), "%s: " fmt, __PRETTY_FUNCTION__, ##__VA_ARGS__); \
+		if (OS::get_singleton()) {                                                                \
+			print_line(_trace_buf);                                                               \
+		} else {                                                                                  \
+			printf("%s\n", _trace_buf);                                                           \
+		}                                                                                         \
+	} while (0)
+#else
 #define TRACE(fmt, ...) printf("%s: " fmt "\n", __PRETTY_FUNCTION__, ##__VA_ARGS__)
+#endif
 #else
 #define TRACE(fmt, ...) ((void)0)
 #endif
@@ -41,15 +59,15 @@ uint32_t hardware_type();
 bool is_oled_model();
 bool is_lite_model();
 
-bool is_docked(); // Tanpa const
+bool is_docked();
 
 void ensure_dir(const char *p_path);
-void init_file_logging_from_argv(const char *p_argv0);
+void get_app_dir_from_argv(const char *p_argv0, char *r_dir, size_t p_len);
 
 int load_args_from_file(const char *p_argv0, char ***r_out_argv);
 int build_setup_args(int argc, char *argv[], char ***r_out_argv);
 
-uint64_t millis(); // Tanpa inline
+uint64_t millis();
 
 // virtual keyboard
 enum KeyboardPreset : int {
@@ -63,8 +81,14 @@ using InlineKeyboardCb = void (*)(const char *p_text, bool p_submitted, bool p_c
 
 bool init_inline_keyboard(InlineKeyboardCb p_callback);
 void shutdown_inline_keyboard();
+bool is_inline_keyboard_visible();
 void show_inline_keyboard(const char *p_initial_text, uint32_t p_max_length, KeyboardPreset p_preset);
 void hide_inline_keyboard();
 void update_inline_keyboard();
+
+// applet user
+bool show_select_user(bool p_show_skip_button = false);
+bool get_active_user_uid(char *r_buf, size_t p_len);
+bool get_active_user_nickname(char *r_buf, size_t p_len);
 
 } // namespace nx

@@ -4,7 +4,7 @@ This repository contains a *Godot 4* platform targeting the Nintendo Switch arch
 
 > [!NOTE]
 > **EXPERIMENTAL BUILD**
-> Built and tested on real hardware (**Nintendo Switch Lite**) with real game.
+> Built and tested on real hardware (**Nintendo Switch Lite**) with real games (see [SHOWCASE.md](SHOWCASE.md)).
 > See [What's Working](#whats-working) below for supported features and things that still need testing.
 
 ## What's Working
@@ -30,10 +30,10 @@ Core features implemented and verified on hardware:
 
 ## Known Quirks & Limitations
 
-- **Slow First Boot (~20s black screen):** The first launch takes around 20 seconds on a black screen while shaders compile and assets load from the microSD card.
-- **No GDExtension Support:** Dynamic libraries (`dlopen`) are stubbed out on Switch, so only pure GDScript projects are supported for now.
+- **First Boot Shader Compilation:** The initial launch takes longer while Mesa NVK compiles shaders from scratch. Subsequent launches load the cached PSOs from the microSD card and boot much faster (~9 seconds on a ~300 MB project).
+- **Static GDExtension Only:** Dynamic libraries (`dlopen`) are not supported on Switch Homebrew, so GDExtensions must be statically linked into the build (see [`static-gdext/README.md`](static-gdext/README.md) for setup).
 - **No C# / .NET:** Built without Mono/C# support—GDScript only.
-- **Full RAM Mode Required:** Launching from the Album menu (Applet Mode) is blocked due to low memory.
+- **Full RAM Mode Required:** Launching from the Album menu (Applet Mode) is blocked due to low memory; use Title Override or a forwarder.
 
 ## Quick Usage
 

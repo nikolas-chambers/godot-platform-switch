@@ -5,10 +5,6 @@
 #include "core/object/class_db.h"
 #include "core/templates/vector.h"
 
-#ifdef __SWITCH__
-#include "../switch_wrap.h"
-#endif
-
 static SwitchAPI *switch_api_singleton = nullptr;
 
 void register_switch_api() {
@@ -28,6 +24,11 @@ void unregister_switch_api() {
 SwitchAPI *SwitchAPI::singleton = nullptr;
 
 void SwitchAPI::_bind_methods() {
+	BIND_ENUM_CONSTANT(nx::KEYBOARD_PRESET_DEFAULT);
+	BIND_ENUM_CONSTANT(nx::KEYBOARD_PRESET_PASSWORD);
+	BIND_ENUM_CONSTANT(nx::KEYBOARD_PRESET_USERNAME);
+	BIND_ENUM_CONSTANT(nx::KEYBOARD_PRESET_NUMPAD);
+
 	ClassDB::bind_method(
 	    D_METHOD("show_keyboard", "header_text", "sub_text", "guide_text", "initial_text", "max_length", "preset"),
 	    &SwitchAPI::show_keyboard,
@@ -36,13 +37,18 @@ void SwitchAPI::_bind_methods() {
 	    DEFVAL(""),
 	    DEFVAL(""),
 	    DEFVAL(32),
-	    DEFVAL(0));
+	    DEFVAL(nx::KEYBOARD_PRESET_DEFAULT));
+
+	ClassDB::bind_method(D_METHOD("get_active_user_id"), &SwitchAPI::get_active_user_id);
+	ClassDB::bind_method(D_METHOD("get_active_user_nickname"), &SwitchAPI::get_active_user_nickname);
+	ClassDB::bind_method(D_METHOD("show_select_user", "show_skip_button"), &SwitchAPI::show_select_user, DEFVAL(false));
+	ADD_SIGNAL(MethodInfo("user_changed", PropertyInfo(Variant::STRING, "user_id"), PropertyInfo(Variant::STRING, "nickname")));
 
 	ClassDB::bind_method(D_METHOD("is_docked"), &SwitchAPI::is_docked);
 	ClassDB::bind_method(D_METHOD("get_firmware_version"), &SwitchAPI::get_firmware_version);
 }
 
-String SwitchAPI::show_keyboard(const String &p_header, const String &p_sub, const String &p_guide, const String &p_initial, int p_max_len, int p_preset) {
+String SwitchAPI::show_keyboard(const String &p_header, const String &p_sub, const String &p_guide, const String &p_initial, int p_max_len, nx::KeyboardPreset p_preset) {
 #ifdef __SWITCH__
 	SwkbdConfig kbd;
 	Result rc = swkbdCreate(&kbd, 0);
@@ -52,17 +58,17 @@ String SwitchAPI::show_keyboard(const String &p_header, const String &p_sub, con
 	}
 
 	switch (p_preset) {
-		case 1: // Password
+		case nx::KEYBOARD_PRESET_PASSWORD:
 			swkbdConfigMakePresetPassword(&kbd);
 			break;
-		case 2: // UserName
+		case nx::KEYBOARD_PRESET_USERNAME:
 			swkbdConfigMakePresetUserName(&kbd);
 			break;
-		case 3: // NumPad
+		case nx::KEYBOARD_PRESET_NUMPAD:
 			swkbdConfigMakePresetDefault(&kbd);
 			swkbdConfigSetType(&kbd, SwkbdType_NumPad);
 			break;
-		default: // Default
+		default:
 			swkbdConfigMakePresetDefault(&kbd);
 			break;
 	}
@@ -95,6 +101,38 @@ String SwitchAPI::show_keyboard(const String &p_header, const String &p_sub, con
 	}
 #endif
 	return p_initial;
+}
+
+bool SwitchAPI::show_select_user(bool p_show_skip_button) {
+#ifdef __SWITCH__
+	if (nx::show_select_user(p_show_skip_button)) {
+		emit_signal("user_changed", get_active_user_id(), get_active_user_nickname());
+		return true;
+	}
+#else
+	(void)p_show_skip_button;
+#endif
+	return false;
+}
+
+String SwitchAPI::get_active_user_id() const {
+#ifdef __SWITCH__
+	char buf[33] = { 0 };
+	if (nx::get_active_user_uid(buf, sizeof(buf))) {
+		return String(buf);
+	}
+#endif
+	return String();
+}
+
+String SwitchAPI::get_active_user_nickname() const {
+#ifdef __SWITCH__
+	char buf[64] = { 0 };
+	if (nx::get_active_user_nickname(buf, sizeof(buf))) {
+		return String::utf8(buf);
+	}
+#endif
+	return String();
 }
 
 bool SwitchAPI::is_docked() const {

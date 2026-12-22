@@ -12,8 +12,8 @@ MESA_SOURCE="${MESA_SOURCE:-${BUILD_DIR}/mesa}"
 MESA_BUILD_TYPE="${MESA_BUILD_TYPE:-debug}"
 EXPORTER_SRC_DIR="${EXPORTER_SRC_DIR:-${ROOT_DIR}/exporter}"
 GODOT_CPP_SOURCE="${GODOT_CPP_SOURCE:-${BUILD_DIR}/godot-cpp}"
-GODOT_CPP_TARGET="${GODOT_CPP_TARGET:-template_debug}"
 ADDON_OUT_DIR="${ADDON_OUT_DIR:-${ROOT_DIR}/addons/switch_exporter}"
+GDEXT_MODULE_DIR="${GDEXT_MODULE_DIR:-${ROOT_DIR}/static-gdext}"
 JOBS=${JOBS:-$(nproc)}
 
 function clone_mesa() {
@@ -27,6 +27,18 @@ function clone_mesa() {
   if [[ -d "${MESA_OVERLAY_DIR}" ]]; then
     cp -f "${MESA_OVERLAY_DIR}/"* "${MESA_SOURCE}/"
     chmod +x "${MESA_SOURCE}/"*.sh 2>/dev/null || true
+  fi
+
+  if [[ -d "${MESA_OVERLAY_DIR}/patches" ]]; then
+    for patch_file in "${MESA_OVERLAY_DIR}/patches/"*.patch; do
+      [[ -f "${patch_file}" ]] || continue
+      if git -C "${MESA_SOURCE}" apply --reverse --check "${patch_file}" >/dev/null 2>&1; then
+        echo "Mesa patch already applied: $(basename "${patch_file}")"
+      else
+        echo "Applying Mesa patch: $(basename "${patch_file}")"
+        git -C "${MESA_SOURCE}" apply "${patch_file}" || return 1
+      fi
+    done
   fi
 
   return 0
@@ -53,6 +65,9 @@ function clone_godot() {
   rm -rf "${GODOT_SOURCE}/platform/switch"
   ln -sfn "${GODOT_OVERLAY_DIR}" "${GODOT_SOURCE}/platform/switch"
 
+  rm -rf "${GODOT_SOURCE}/modules/static_gdext"
+  ln -sfn "${GDEXT_MODULE_DIR}" "${GODOT_SOURCE}/modules/static_gdext"
+
   return 0
 }
 
@@ -76,6 +91,7 @@ function build_godot() {
     use_lto=no \
     debug_symbols="${debug_symbols}" \
     mesa_sdk="${mesa_sdk}" \
+    static_ext_dir="${STATIC_EXT_DIR:-}" \
     object_dir="${obj_dir}" \
     -j"${JOBS}" || return 1
 
@@ -102,11 +118,13 @@ function clone_godot_cpp() {
 }
 
 function build_exporter() {
+  local target=$1
+
   mkdir -p "${ADDON_OUT_DIR}"
 
   python3 -m SCons -C "${EXPORTER_SRC_DIR}" \
     platform=linux \
-    target="${GODOT_CPP_TARGET}" \
+    target="template_${target}" \
     godot_cpp_dir="${GODOT_CPP_SOURCE}" \
     addon_dir="${ADDON_OUT_DIR}" \
     -j"${JOBS}" || return 1
@@ -114,7 +132,7 @@ function build_exporter() {
   if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
     python3 -m SCons -C "${EXPORTER_SRC_DIR}" \
       platform=windows \
-      target="${GODOT_CPP_TARGET}" \
+      target="template_${target}" \
       use_mingw=yes \
       use_static_cpp=yes \
       godot_cpp_dir="${GODOT_CPP_SOURCE}" \
@@ -142,6 +160,12 @@ function make_zip() {
 
   if [ -f "${BUILD_DIR}/release" ]; then
     mv -f "${BUILD_DIR}/release" "${ADDON_OUT_DIR}/templates/release"
+  fi
+	
+  if [ ! -f "${ADDON_OUT_DIR}/libswitch_exporter.linux.template_debug.x86_64.so" ] && \
+     [ ! -f "${ADDON_OUT_DIR}/libswitch_exporter.windows.template_debug.x86_64.dll" ]; then
+    echo "Error: Exporter shared libraries (.so / .dll) not found in ${ADDON_OUT_DIR}!"
+    return 1
   fi
 
   if [ ! -f "${ADDON_OUT_DIR}/libswitch_exporter.linux.template_release.x86_64.so" ] && \
@@ -172,7 +196,7 @@ mkdir -p "${BUILD_DIR}"
 
 case "${1:-all}" in
   format)
-    find "${GODOT_OVERLAY_DIR}" "${EXPORTER_SRC_DIR}/src" -type f \( -name "*.cpp" -o -name "*.h" \) -exec clang-format -i {} +
+    find "${GODOT_OVERLAY_DIR}" "${EXPORTER_SRC_DIR}/src" "${GDEXT_MODULE_DIR}" -type f \( -name "*.cpp" -o -name "*.h" \) -exec clang-format -i {} +
     ;;
   mesa)
     clone_mesa || exit 1
@@ -186,7 +210,9 @@ case "${1:-all}" in
     ;;
   exporter)
     clone_godot_cpp || exit 1
-    build_exporter || exit 1
+    for t in "${GODOT_TARGETS[@]}"; do
+      build_exporter "$t" || exit 1
+    done
     ;;
   all|*)
     clone_mesa || exit 1
@@ -195,8 +221,8 @@ case "${1:-all}" in
     build_mesa || exit 1
     for t in "${GODOT_TARGETS[@]}"; do
       build_godot "$t" || exit 1
+      build_exporter "$t" || exit 1
     done
-    build_exporter || exit 1
     make_zip || exit 1
     ;;
 esac
