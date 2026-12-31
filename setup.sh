@@ -46,12 +46,11 @@ fi
 if $SUDO dkp-pacman -Q switch-libdrm_nouveau >/dev/null 2>&1; then
   $SUDO dkp-pacman -Rdd --noconfirm switch-libdrm_nouveau
 fi
-$SUDO dkp-pacman -Syu --noconfirm \
-  switch-dev \
-  switch-pkg-config \
-  switch-zlib \
-  switch-libzstd \
-  switch-libexpat
+PACKAGES=(switch-pkg-config switch-zlib switch-libzstd switch-libexpat)
+# the devkitPro image has them already, and its server refuses GitHub's machines
+if ! dkp-pacman -Q libnx devkitA64 "${PACKAGES[@]}"; then
+  $SUDO dkp-pacman -Syu --noconfirm switch-dev "${PACKAGES[@]}"
+fi
 
 # ensure devkitpro environment variables are set in .bashrc
 if ! grep -q "DEVKITA64" "${HOME}/.bashrc" 2>/dev/null; then
