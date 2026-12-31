@@ -21,9 +21,9 @@ jobs:
       - name: Set up the toolchain
         run: |
           id=$(docker create devkitpro/devkita64:latest)
-          sudo docker cp -q "$id:/opt/devkitpro" /opt/devkitpro
+          docker export "$id" | sudo tar -x -C / --wildcards 'opt/devkitpro' 'usr/share/pacman*' 'usr/*bin/dkp-*' || [ -d /opt/devkitpro/pacman ]
           docker rm "$id"
-          sudo ln -s /opt/devkitpro/pacman/bin/pacman /usr/local/bin/dkp-pacman
+          command -v dkp-pacman || sudo ln -s /opt/devkitpro/pacman/bin/pacman /usr/local/bin/dkp-pacman
           rustup toolchain install nightly --profile minimal
           rustup default nightly
           ./setup.sh
