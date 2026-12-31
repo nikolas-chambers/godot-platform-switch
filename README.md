@@ -21,6 +21,7 @@ Core features implemented and verified on hardware:
 - ✅ **Touchscreen** — Handheld touch input is supported.
 - ✅ **Virtual Keyboard (`SwkbdInline` + `SwitchAPI`)** — Supports both non-blocking inline keyboard (`SwkbdInline`) for standard Godot `LineEdit`/`TextEdit` nodes and blocking modal dialogs via `SwitchAPI`.
 - ✅ **Networking & TLS (`mbedtls` + `csrng`)** — Hardware entropy (`csrng`), `Crypto`, HTTPS requests (`HTTPRequest`), and DTLS over UDP are tested and working.
+- 🧪 **Jolt Physics** — Compiled in with a small libnx patch (`godot-patches/`); not yet tested on hardware.
 - 🧪 **Other Built-in Third-Party Modules** — Included in the build, though not all modules have been individually tested yet.
 
 ## Hardware Testing Notes

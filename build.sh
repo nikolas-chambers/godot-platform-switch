@@ -6,6 +6,7 @@ source "${ROOT_DIR}/config"
 
 BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 GODOT_OVERLAY_DIR="${GODOT_OVERLAY_DIR:-${ROOT_DIR}/platform-overlay}"
+GODOT_PATCH_DIR="${GODOT_PATCH_DIR:-${ROOT_DIR}/godot-patches}"
 GODOT_SOURCE="${GODOT_SOURCE:-${BUILD_DIR}/godot}"
 MESA_OVERLAY_DIR="${MESA_OVERLAY_DIR:-${ROOT_DIR}/mesa}"
 MESA_SOURCE="${MESA_SOURCE:-${BUILD_DIR}/mesa}"
@@ -61,6 +62,16 @@ function clone_godot() {
   if [[ ! -d "${GODOT_SOURCE}/.git" ]]; then
     git clone --depth 1 --branch "${GODOT_REF}" "${GODOT_REPO}" "${GODOT_SOURCE}" || return 1
   fi
+
+  for patch_file in "${GODOT_PATCH_DIR}/"*.patch; do
+    [[ -f "${patch_file}" ]] || continue
+    if git -C "${GODOT_SOURCE}" apply --reverse --check "${patch_file}" >/dev/null 2>&1; then
+      echo "Godot patch already applied: $(basename "${patch_file}")"
+    else
+      echo "Applying Godot patch: $(basename "${patch_file}")"
+      git -C "${GODOT_SOURCE}" apply "${patch_file}" || return 1
+    fi
+  done
 
   rm -rf "${GODOT_SOURCE}/platform/switch"
   ln -sfn "${GODOT_OVERLAY_DIR}" "${GODOT_SOURCE}/platform/switch"

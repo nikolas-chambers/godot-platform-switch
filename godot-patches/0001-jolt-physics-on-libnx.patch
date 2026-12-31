@@ -1,0 +1,37 @@
+diff --git a/thirdparty/jolt_physics/Jolt/Core/Core.h b/thirdparty/jolt_physics/Jolt/Core/Core.h
+index 687c1fd..f72e67a 100644
+--- a/thirdparty/jolt_physics/Jolt/Core/Core.h
++++ b/thirdparty/jolt_physics/Jolt/Core/Core.h
+@@ -83,6 +83,8 @@
+ 	#define JPH_PLATFORM_ANDROID
+ #elif defined(__linux__)
+ 	#define JPH_PLATFORM_LINUX
++#elif defined(__SWITCH__) // libnx: plain threads, mutexes and condition variables, like the BSDs
++	#define JPH_PLATFORM_BSD
+ #elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+ 	#define JPH_PLATFORM_BSD
+ #elif defined(__APPLE__)
+diff --git a/thirdparty/jolt_physics/Jolt/Core/Memory.cpp b/thirdparty/jolt_physics/Jolt/Core/Memory.cpp
+index 6e642c4..f6c71a5 100644
+--- a/thirdparty/jolt_physics/Jolt/Core/Memory.cpp
++++ b/thirdparty/jolt_physics/Jolt/Core/Memory.cpp
+@@ -4,6 +4,10 @@
+ 
+ #include <Jolt/Jolt.h>
+ 
++#ifdef __SWITCH__
++	#include <malloc.h>
++#endif
++
+ JPH_SUPPRESS_WARNINGS_STD_BEGIN
+ #include <cstdlib>
+ JPH_SUPPRESS_WARNINGS_STD_END
+@@ -43,6 +47,8 @@ JPH_ALLOC_SCOPE void *JPH_ALLOC_FN(AlignedAllocate)(size_t inSize, size_t inAlig
+ #if defined(JPH_PLATFORM_WINDOWS)
+ 	// Microsoft doesn't implement posix_memalign
+ 	return _aligned_malloc(inSize, inAlignment);
++#elif defined(__SWITCH__) // newlib has no posix_memalign
++	return memalign(inAlignment, inSize);
+ #else
+ 	void *block = nullptr;
+ 	JPH_SUPPRESS_WARNING_PUSH

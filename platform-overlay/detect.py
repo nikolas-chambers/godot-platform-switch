@@ -68,7 +68,6 @@ def get_flags():
     "pulseaudio": False,
     "saltynx": True,
     "module_raycast_enabled": False,
-    "module_jolt_physics_enabled": False, # disabled for now
     "module_lightmapper_rd_enabled": False,
     "module_openxr_enabled": False,
     "module_webxr_enabled": False,

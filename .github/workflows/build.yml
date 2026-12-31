@@ -1,0 +1,55 @@
+name: Switch templates
+on:
+  push:
+    branches: [jolt-physics]
+    paths-ignore: ["**.md", "showcase-img/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOME: /root
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up the toolchain
+        run: |
+          ./setup.sh
+          echo /root/.cargo/bin >> "$GITHUB_PATH"
+          git config --global --add safe.directory '*'
+      - uses: actions/cache/restore@v4
+        id: mesa
+        with:
+          path: build/mesa/mesa-unified-install
+          key: mesa-${{ hashFiles('config', 'mesa/**') }}
+      - name: Build Mesa
+        if: steps.mesa.outputs.cache-hit != 'true'
+        run: ./build.sh mesa
+      - uses: actions/cache/save@v4
+        if: steps.mesa.outputs.cache-hit != 'true'
+        with:
+          path: build/mesa/mesa-unified-install
+          key: mesa-${{ hashFiles('config', 'mesa/**') }}
+      - name: Build Godot
+        run: ./build.sh godot release
+      - name: Check that Jolt is inside
+        run: grep -c JoltPhysicsServer3D build/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch-template-release
+          path: |
+            build/release
+            build/*.nro
+          retention-days: 14
