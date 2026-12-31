@@ -14,21 +14,19 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    container: devkitpro/devkita64:latest
+    runs-on: ubuntu-24.04    # Mesa needs LLVM 15 or newer; the devkitPro image has 14
     timeout-minutes: 300
-    defaults:
-      run:
-        shell: bash
-    env:
-      HOME: /root
     steps:
       - uses: actions/checkout@v4
       - name: Set up the toolchain
         run: |
+          id=$(docker create devkitpro/devkita64:latest)
+          sudo docker cp -q "$id:/opt/devkitpro" /opt/devkitpro
+          docker rm "$id"
+          sudo ln -s /opt/devkitpro/pacman/bin/pacman /usr/local/bin/dkp-pacman
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
           ./setup.sh
-          echo /root/.cargo/bin >> "$GITHUB_PATH"
-          git config --global --add safe.directory '*'
       - uses: actions/cache/restore@v4
         id: mesa
         with:
